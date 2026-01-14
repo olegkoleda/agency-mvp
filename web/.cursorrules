@@ -1,0 +1,251 @@
+# Project Rules: Next.js SSG + Sanity CMS MVP
+
+## Architecture & Patterns
+
+### Next.js SSG Configuration
+- Use `generateStaticParams` for dynamic routes
+- All pages must be statically generated at build time
+- Use `export const dynamic = 'force-static'` for pages that should never be dynamic
+- Use `revalidate` for ISR when needed (default: false for pure SSG)
+- Never use `use client` unless absolutely necessary (forms, interactivity)
+- Prefer Server Components by default
+
+### Sanity CMS Integration
+- All Sanity queries use GROQ syntax
+- Create typed query functions in `lib/sanity/queries/`
+- Use `@sanity/client` for data fetching
+- Sanity client instance in `lib/sanity/client.ts`
+- Type all Sanity schemas with TypeScript interfaces
+- Use `sanity-typed` or manual types matching schema structure
+
+### Data Fetching Patterns
+```typescript
+// ✅ CORRECT: Server Component with async/await
+export default async function Page() {
+  const data = await getSanityData();
+  return <div>{data.title}</div>;
+}
+
+// ❌ WRONG: Client-side fetching in components
+'use client';
+export default function Page() {
+  const [data, setData] = useState();
+  useEffect(() => { fetchData() }, []);
+}
+```
+
+### File Structure
+```
+app/
+  (routes)/
+    page.tsx          # SSG pages
+    [slug]/
+      page.tsx        # Dynamic SSG routes
+lib/
+  sanity/
+    client.ts         # Sanity client instance
+    queries/          # GROQ query functions
+      index.ts
+      pages.ts
+      posts.ts
+    types/            # TypeScript types for schemas
+      index.ts
+components/
+  ui/                 # Reusable UI components
+  sections/           # Page sections
+  sanity/             # Sanity-specific components (portable text, etc.)
+```
+
+## Type Safety
+
+### Sanity Types
+- Create TypeScript interfaces for all Sanity document types
+- Use discriminated unions for document types
+- Type query results explicitly, never use `any`
+- Example:
+```typescript
+export interface SanityPage {
+  _id: string;
+  _type: 'page';
+  title: string;
+  slug: { current: string };
+  content: any; // PortableText
+}
+```
+
+### Component Props
+- Always type component props explicitly
+- Use `React.FC` or explicit return types
+- Prefer interface over type for component props
+
+## Code Organization
+
+### Components
+- Server Components by default
+- Mark with `'use client'` only when needed
+- Co-locate component-specific types
+- One component per file
+- Use PascalCase for component files
+
+### Sanity Queries
+- One query function per file in `lib/sanity/queries/`
+- Export query strings as constants
+- Return typed results
+- Handle errors at query level
+- Example:
+```typescript
+export const getPageBySlug = async (slug: string): Promise<SanityPage | null> => {
+  const query = `*[_type == "page" && slug.current == $slug][0]`;
+  return await sanityClient.fetch(query, { slug });
+};
+```
+
+### Utilities
+- Pure functions in `lib/utils/`
+- Sanity-specific utilities in `lib/sanity/utils/`
+- Image URL builders in `lib/sanity/image.ts`
+- Portable text renderers in `components/sanity/`
+
+## Performance
+
+### Images
+- Use Next.js `Image` component for all images
+- Use Sanity's image CDN with `urlFor()` helper
+- Always specify width/height or use `fill` with aspect ratio
+- Use `priority` only for above-fold images
+- Lazy load images below fold
+
+### Static Generation
+- Pre-generate all routes at build time
+- Use `generateStaticParams` for dynamic routes
+- Limit dynamic params to reasonable sets (max 1000)
+- Use `generateMetadata` for SEO
+
+### Bundle Size
+- Import only what you need from libraries
+- Use dynamic imports for heavy components
+- Tree-shake unused code
+- Monitor bundle size with `@next/bundle-analyzer`
+
+## Sanity-Specific Rules
+
+### GROQ Queries
+- Always use parameterized queries (`$param`)
+- Project only needed fields
+- Use references with dereferencing: `author->`
+- Handle null/undefined cases
+- Example:
+```typescript
+const query = `*[_type == "post"] {
+  _id,
+  title,
+  slug,
+  "author": author->{name, image},
+  publishedAt
+} | order(publishedAt desc)`;
+```
+
+### Portable Text
+- Create custom serializers for rich text
+- Handle all block types explicitly
+- Use `@portabletext/react` for rendering
+- Style inline marks consistently
+
+### References
+- Always dereference references in queries
+- Handle missing references gracefully
+- Use `coalesce()` for fallback values
+
+## Build & Deployment
+
+### Environment Variables
+- `NEXT_PUBLIC_SANITY_PROJECT_ID` - Public project ID
+- `NEXT_PUBLIC_SANITY_DATASET` - Dataset name (production, staging)
+- `SANITY_API_TOKEN` - Read token (build time only, not public)
+- Use `.env.local` for local development
+- Never commit `.env.local`
+
+### Build Configuration
+- Ensure `next.config.ts` has proper image domains for Sanity
+- Configure output: 'export' for static export (if needed)
+- Set proper trailingSlash behavior
+- Configure basePath if deploying to subdirectory
+
+### Error Handling
+- Handle Sanity fetch errors gracefully
+- Return null/empty states instead of throwing
+- Log errors in development
+- Show user-friendly error messages in production
+
+## Code Style
+
+### TypeScript
+- Strict mode enabled
+- No `any` types (use `unknown` if needed)
+- Explicit return types for functions
+- Use type guards for runtime checks
+
+### React
+- Use async Server Components for data fetching
+- Keep components small and focused
+- Extract complex logic to custom hooks (client) or utils (server)
+- Use meaningful prop names
+
+### Naming Conventions
+- Components: PascalCase (`PageHeader.tsx`)
+- Functions: camelCase (`getPageBySlug`)
+- Constants: UPPER_SNAKE_CASE (`SANITY_PROJECT_ID`)
+- Types/Interfaces: PascalCase (`SanityPage`)
+- Files: match export (component file = component name)
+
+## Testing & Quality
+
+### Linting
+- Follow ESLint rules
+- Fix all warnings before committing
+- Use TypeScript strict mode
+
+### Code Review Checklist
+- [ ] All pages are statically generated
+- [ ] No unnecessary `'use client'` directives
+- [ ] All Sanity queries are typed
+- [ ] Images use Next.js Image component
+- [ ] Error states handled
+- [ ] Loading states handled (if applicable)
+- [ ] SEO metadata included
+
+## Common Patterns
+
+### Page Component Structure
+```typescript
+import { getPageBySlug } from '@/lib/sanity/queries';
+import type { Metadata } from 'next';
+
+export async function generateMetadata({ params }): Promise<Metadata> {
+  const page = await getPageBySlug(params.slug);
+  return { title: page?.title };
+}
+
+export default async function Page({ params }) {
+  const page = await getPageBySlug(params.slug);
+  if (!page) return <div>Not found</div>;
+  return <div>{page.title}</div>;
+}
+```
+
+### Dynamic Routes with SSG
+```typescript
+export async function generateStaticParams() {
+  const pages = await getAllPageSlugs();
+  return pages.map((page) => ({ slug: page.slug }));
+}
+```
+
+### Sanity Image Helper
+```typescript
+import imageUrlBuilder from '@sanity/image-url';
+import { client } from './client';
+
+const builder = imageUrlBuilder(client);
+export const urlFor = (source: any) => builder.image(source);
+```
